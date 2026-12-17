@@ -137,3 +137,48 @@ class SarifFormatterTests(testtools.TestCase):
                 self.tmp_fname,
                 physicalLocation["artifactLocation"]["uri"],
             )
+
+    @mock.patch("bandit.core.manager.BanditManager.get_issue_list")
+    def test_report_context_lines(self, get_issue_list):
+        get_issue_list.return_value = [self.issue]
+
+        source = (
+            "import socket\n\n"
+            "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+            "s.bind(('0.0.0.0', 31137))\n"
+            "s.bind(('192.168.0.1', 8080))\n"
+            "s.close()\n"
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self.issue.fname = f"{tmpdir}/binding.py"
+            output = f"{tmpdir}/report.sarif"
+
+            with open(self.issue.fname, "w") as source_file:
+                source_file.write(source)
+
+            for lines, start, end in [(1, 4, 4), (3, 3, 5), (5, 2, 6)]:
+                with open(output, "w") as report_file:
+                    sarif.report(
+                        self.manager,
+                        report_file,
+                        self.issue.severity,
+                        self.issue.confidence,
+                        lines=lines,
+                    )
+
+                with open(output) as report_file:
+                    data = json.load(report_file)
+
+                result = data["runs"][0]["results"][0]
+                location = result["locations"][0]["physicalLocation"]
+                context = location["contextRegion"]
+
+                self.assertEqual(start, context["startLine"])
+                self.assertEqual(end, context["endLine"])
+                self.assertEqual(
+                    "".join(source.splitlines(True)[start - 1:end]),
+                    context["snippet"]["text"],
+                )
+                self.assertEqual(4, location["region"]["startLine"])
+                self.assertEqual(4, location["region"]["endLine"])
